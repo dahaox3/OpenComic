@@ -1,6 +1,7 @@
 """Claim chapter-page requests from the relay and reuse one warm OpenComic worker."""
 
 import base64
+from collections import OrderedDict
 from contextlib import contextmanager
 import hashlib
 import io
@@ -70,17 +71,22 @@ class Relay:
 
 
 @contextmanager
-def job_lease(relay, fields):
+def job_lease(relay, fields, cancelled):
     stop = Event()
 
     def renew():
         heartbeat = Relay(relay.url, relay.token)
         try:
-            while not stop.wait(18):
+            while not stop.wait(1):
                 try:
                     heartbeat.call('heartbeat', **fields)
                 except RelayError as exc:
                     if exc.status == 409:
+                        if not stop.is_set():
+                            try:
+                                cancelled.touch()
+                            except FileNotFoundError:
+                                pass
                         return
         finally:
             heartbeat.session.close()
@@ -153,13 +159,27 @@ def configure_daemon_residency(root):
     path = root / 'worker.cjs'
     base = root / 'worker-base.cjs'
     wrapper = """const AI = require('opencomic-ai-bin');
+const fs = require('node:fs');
+const path = require('node:path');
 AI.setConcurrentDaemons(4);
 AI.setDaemonIdleTimeout(24 * 60 * 60 * 1000);
+const nativeImage = AI.image;
+AI.image = async (...args) => {
+  const cancelled = path.join(path.dirname(args[1]), '.comicread-cancelled');
+  function check() {
+    if (fs.existsSync(cancelled)) throw new Error('ComicRead job cancelled.');
+  }
+  check();
+  const output = await nativeImage(...args);
+  check();
+  return output;
+};
 require('./worker-base.cjs');
 """
     source = path.read_text(encoding='utf-8')
     if source != wrapper:
-        base.write_text(source, encoding='utf-8')
+        if "require('./worker-base.cjs');" not in source:
+            base.write_text(source, encoding='utf-8')
         path.write_text(wrapper, encoding='utf-8')
 
 
@@ -200,11 +220,40 @@ def report_failure(relay, fields, message):
             raise
 
 
+class PageCache:
+    def __init__(self, limit=48 * 1024 * 1024):
+        self.pages = OrderedDict()
+        self.size = 0
+        self.limit = limit
+        self.epoch = None
+
+    def sync(self, epoch):
+        if self.epoch != epoch:
+            self.pages.clear()
+            self.size = 0
+            self.epoch = epoch
+
+    def get(self, key):
+        if key in self.pages:
+            self.pages.move_to_end(key)
+        return self.pages.get(key)
+
+    def put(self, key, page):
+        if len(page) <= self.limit:
+            self.size -= len(self.pages.pop(key, ''))
+            self.pages[key] = page
+            self.size += len(page)
+            while self.size > self.limit:
+                _, previous = self.pages.popitem(last=False)
+                self.size -= len(previous)
+
+
 def serve_jobs(relay, root, steps, worker, convert, chapter_source, chapter_pages):
     """Own the worker process until stopped, reconnecting to the relay on transient errors."""
     fingerprint = hashlib.sha256(json.dumps(['1.6.4', 'lossless-webp', steps], sort_keys=True).encode()).hexdigest()[:24]
     owner = uuid4().hex
     chapters = ChapterPages(root / 'comicread-assets', chapter_source, chapter_pages)
+    cache = PageCache()
     configure_daemon_residency(root)
     announced = False
     try:
@@ -217,7 +266,9 @@ def serve_jobs(relay, root, steps, worker, convert, chapter_source, chapter_page
                     handled_at = 0
                     while True:
                         try:
-                            job = relay.call_with_retry('claim', worker=owner, fingerprint=fingerprint)['job']
+                            received = relay.call_with_retry('claim', worker=owner, fingerprint=fingerprint)
+                            cache.sync(received.get('cacheEpoch', 0))
+                            job = received['job']
                         except RelayError as exc:
                             if exc.status not in (429, 503):
                                 raise
@@ -228,23 +279,45 @@ def serve_jobs(relay, root, steps, worker, convert, chapter_source, chapter_page
                             print('GPU 已就绪，手机可以测试连接。停止本单元可释放 GPU。', flush=True)
                             announced = True
                         if job is None:
-                            sleep(1.1 if monotonic() - handled_at < 20 else 5)
+                            sleep(0.65 if monotonic() - handled_at < 20 else 2.5)
                             continue
                         fields = dict(worker=owner, id=job['id'], lease=job['lease'])
                         handled_at = monotonic()
-                        with job_lease(relay, fields):
+                        key = job['chapter'], job['page'], job['pageCount']
+                        cached = cache.get(key)
+                        with tempfile.TemporaryDirectory(dir=scratch) as item_folder:
+                            item_folder = Path(item_folder)
+                            cancelled = item_folder / '.comicread-cancelled'
                             try:
-                                data = chapters.read(job)
-                            except Exception as exc:
-                                chapters.close()
-                                report_failure(relay, fields, str(exc))
+                                with job_lease(relay, fields, cancelled):
+                                    encoded = cached
+                                    if encoded is None:
+                                        try:
+                                            data = chapters.read(job)
+                                        except Exception as exc:
+                                            chapters.close()
+                                            if not cancelled.exists():
+                                                report_failure(relay, fields, str(exc))
+                                            continue
+                                        if cancelled.exists():
+                                            continue
+                                        encoded = image_result(data, item_folder, convert, process)
+                                    if cancelled.exists():
+                                        continue
+                                    if cached is None:
+                                        cache.put(key, encoded)
+                                    relay.call_with_retry('finish', image=encoded, **fields)
+                            except RelayError as exc:
+                                if exc.status not in (409, 429, 503):
+                                    raise
                                 continue
-                            try:
-                                encoded = image_result(data, scratch, convert, process)
                             except (ValueError, OSError) as exc:
-                                report_failure(relay, fields, str(exc))
+                                if not cancelled.exists():
+                                    report_failure(relay, fields, str(exc))
                                 continue
                             except RuntimeError as exc:
+                                if cancelled.exists():
+                                    continue
                                 report_failure(relay, fields, str(exc))
                                 try:
                                     relay.call('offline', worker=owner)
@@ -253,12 +326,8 @@ def serve_jobs(relay, root, steps, worker, convert, chapter_source, chapter_page
                                 announced = False
                                 print('推理进程异常，正在重新加载模型。', flush=True)
                                 break
-                            try:
-                                relay.call_with_retry('finish', image=encoded, **fields)
-                            except RelayError as exc:
-                                if exc.status not in (409, 429, 503):
-                                    raise
-                        print(f'第 {job["page"]} 页处理耗时 {monotonic()-handled_at:.2f} 秒。', flush=True)
+                        method = '缓存回传' if cached is not None else '处理并回传'
+                        print(f'第 {job["page"]} 页{method}耗时 {monotonic()-handled_at:.2f} 秒。', flush=True)
     finally:
         try:
             relay.call('offline', worker=owner)
