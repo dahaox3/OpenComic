@@ -19,7 +19,9 @@ function initializeComicReadRelay() {
       if (!config[key]) updates[key] = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
     }
     if (!config.COMICREAD_FOLDER_ID) {
-      updates.COMICREAD_FOLDER_ID = DriveApp.createFolder('ComicRead Colab 临时任务').getId();
+      updates.COMICREAD_FOLDER_ID = Drive.Files.create({
+        name: 'ComicRead Colab 临时任务', mimeType: 'application/vnd.google-apps.folder',
+      }, null, {fields: 'id'}).id;
     }
     props.setProperties(updates);
   } finally {
@@ -78,7 +80,7 @@ function trashFiles(ids) {
   for (const id of ids) {
     if (!id) continue;
     try {
-      DriveApp.getFileById(id).setTrashed(true);
+      Drive.Files.update({trashed: true}, id);
     } catch (_) {
       console.warn('Could not trash a temporary ComicRead file.');
     }
@@ -119,7 +121,8 @@ function transact(props, folderId, request) {
         throw new RelayError(400, 'Invalid image encoding.');
       }
       if (!bytes.length || bytes.length > limit) throw new RelayError(413, 'Invalid image size.');
-      const id = DriveApp.getFolderById(folderId).createFile(Utilities.newBlob(bytes, type, name)).getId();
+      const id = Drive.Files.create({name, mimeType: type, parents: [folderId]},
+        Utilities.newBlob(bytes, type, name), {fields: 'id'}).id;
       created.push(id);
       return id;
     };
@@ -155,7 +158,13 @@ function jobPriority(value) {
 }
 
 function readImage(file) {
-  return Utilities.base64Encode(DriveApp.getFileById(file).getBlob().getBytes());
+  const response = UrlFetchApp.fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file)}?alt=media`, {
+    headers: {Authorization: `Bearer ${ScriptApp.getOAuthToken()}`},
+    followRedirects: false,
+    muteHttpExceptions: true,
+  });
+  if (response.getResponseCode() !== 200) throw new RelayError(503, 'Drive result is temporarily unavailable.');
+  return Utilities.base64Encode(response.getContent());
 }
 
 function dispatch(state, req, now, saveImage, garbage) {

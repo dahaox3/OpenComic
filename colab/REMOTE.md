@@ -4,7 +4,7 @@
 
 ## 首次设置接力服务
 
-1. 在自己的 Google 账号中创建独立 Apps Script 项目，把 `ComicReadRelay.gs` 的完整内容复制到 `Code.gs`。[打开 Apps Script](https://script.google.com/home) · [接力代码](https://raw.githubusercontent.com/dahaox3/OpenComic/copymanga-comments/colab/ComicReadRelay.gs)
+1. 在自己的 Google 账号中创建独立 Apps Script 项目，把 `ComicReadRelay.gs` 的完整内容复制到 `Code.gs`。在「项目设置」开启显示 `appsscript.json`，用下面的权限清单替换它。接力只获得其创建的 Drive 文件的权限。[打开 Apps Script](https://script.google.com/home) · [接力代码](https://raw.githubusercontent.com/dahaox3/OpenComic/copymanga-comments/colab/ComicReadRelay.gs) · [权限清单](https://raw.githubusercontent.com/dahaox3/OpenComic/copymanga-comments/colab/ComicReadRelay.manifest.json)
 2. 在编辑器上方选择并运行 `initializeComicReadRelay`，按提示授权。它会建立私有的 `ComicRead Colab 临时任务` Drive 文件夹，以及两个随机令牌。在「项目设置 → 脚本属性」中查看 `COMICREAD_MOBILE_TOKEN` 和 `COMICREAD_WORKER_TOKEN`。
 3. 选择「部署 → 新建部署 → 网页应用」，执行身份用「我」，允许访问的用户选「任何人」。复制部署所得的 `https://script.google.com/macros/s/…/exec` 地址。接力接口根据角色验证令牌，两个令牌请各自保管。[Google 的网页应用部署说明](https://developers.google.com/apps-script/guides/web)
 
