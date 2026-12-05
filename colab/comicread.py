@@ -3,6 +3,7 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import lru_cache
 import hashlib
 import io
@@ -157,7 +158,8 @@ def wait_for_chapter(page, bridge_name):
     raise RuntimeError('ComicReadScript 未读到完整页序。请填入章节阅读页链接。若网页需要登录，可在已登录的浏览器中用脚本下载 ZIP，再上传到②。')
 
 
-def download_chapter(url, destination, cache, executable=None):
+@contextmanager
+def open_chapter(url, cache, executable=None):
     if not public_url(url):
         raise ValueError('请输入 Colab 可访问的公开漫画章节链接。')
     transport = f'__opencomicFetch_{uuid4().hex}'
@@ -184,19 +186,33 @@ def download_chapter(url, destination, cache, executable=None):
             page.expose_binding(transport, fetch_for_reader)
             page.evaluate(payload)
             chapter = wait_for_chapter(page, bridge)
-            with zipfile.ZipFile(destination, 'w', allowZip64=True) as archive:
-                for page_number, source in enumerate(chapter['images'], 1):
-                    try:
-                        encoded = page.evaluate('([name, src]) => window[name].readImage(src)', [bridge, source])
-                        data = base64.b64decode(encoded, validate=True)
-                        with Image.open(io.BytesIO(data)) as image:
-                            suffix = IMAGE_SUFFIXES[image.format]
-                    except (OSError, ValueError, KeyError, PlaywrightError) as exc:
-                        raise RuntimeError(f'第 {page_number} 页下载失败。') from exc
-                    archive.writestr(f'{page_number:04}.{suffix}', data)
-            return {'title': chapter['title'], 'pages': len(chapter['images'])}
+            images = chapter['images']
+
+            def read_page(page_number):
+                if not 1 <= page_number <= len(images):
+                    raise ValueError('页序超出当前章节范围。')
+                try:
+                    encoded = page.evaluate('([name, src]) => window[name].readImage(src)',
+                                            [bridge, images[page_number - 1]])
+                    data = base64.b64decode(encoded, validate=True)
+                    with Image.open(io.BytesIO(data)) as image:
+                        suffix = IMAGE_SUFFIXES[image.format]
+                except (OSError, ValueError, KeyError, PlaywrightError) as exc:
+                    raise RuntimeError(f'第 {page_number} 页下载失败。') from exc
+                return data, suffix
+
+            yield {'title': chapter['title'], 'pages': len(images)}, read_page
         finally:
             browser.close()
+
+
+def download_chapter(url, destination, cache, executable=None):
+    with open_chapter(url, cache, executable) as (chapter, read_page):
+        with zipfile.ZipFile(destination, 'w', allowZip64=True) as archive:
+            for page_number in range(1, chapter['pages'] + 1):
+                data, suffix = read_page(page_number)
+                archive.writestr(f'{page_number:04}.{suffix}', data)
+        return chapter
 
 
 if __name__ == '__main__':

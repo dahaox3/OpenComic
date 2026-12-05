@@ -2,6 +2,8 @@
 
 [下载 Windows x64 便携版](https://github.com/dahaox3/OpenComic/releases/latest) · [在 Colab 打开 2× 批量超分笔记本](https://colab.research.google.com/github/dahaox3/OpenComic/blob/copymanga-comments/colab/OpenComic-2x.ipynb)
 
+[手机油猴连接 Colab 超分](colab/REMOTE.md)
+
 ### 批量处理
 
 1. 在 Colab 连接 NVIDIA GPU，运行 ① 准备环境。② 可处理章节链接或已有 ZIP／CBZ。章节链接使用 ComicReadScript 的站点适配，页面需要能在 Colab 公开访问。需要登录时，可先在浏览器里用油猴脚本下载 ZIP，再上传到 ②。
