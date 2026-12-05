@@ -11,7 +11,7 @@
 ## 启动 Colab 和手机阅读器
 
 1. 打开远程超分笔记本并连接 NVIDIA GPU。运行①准备 OpenComic 和章节浏览器。把工作令牌存为同名的 Colab 密钥，或者在②的隐藏输入提示中粘贴。[在 Colab 打开笔记本](https://colab.research.google.com/github/dahaox3/OpenComic/blob/copymanga-comments/colab/OpenComic-ComicRead-Remote.ipynb)
-2. 在②填入 `/exec` 地址，运行并等到「GPU 已就绪」。默认切块 512、TTA 关闭、保留大网点开启。保持这一格运行，或者使用账号支持的 Colab 后台执行。
+2. 在②填入 `/exec` 地址，运行并等到「GPU 已就绪」。填错令牌时，可以在同一格重新粘贴，或者直接回车结束②。默认切块 512、TTA 关闭、保留大网点开启。保持这一格运行，或者使用账号支持的 Colab 后台执行。
 3. 手机上更新 ComicReadScript。在「阅读器设置 → 图像识别 → 超分后端 → chaiNNer 超分」填入同一个 `/exec` 地址和**手机令牌**，点「测试连接」，再打开工具栏的超分开关。[安装或更新油猴脚本](https://raw.githubusercontent.com/dahaox3/ComicReadScript/chainner-upscale/ComicRead.user.js)
 
 适用于 Colab 可直接访问的公开章节。拷贝漫画会先读取页序再下载所需原图，其他站点走现有 ComicReadScript 适配器。章节解析后逐页取图，优先处理当前页。手机在线阅读时仍可正常显示原图，替换为收到的超分结果。当前显示译图时会保留该译图。

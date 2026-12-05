@@ -15,9 +15,9 @@ function initializeComicReadRelay() {
     const props = PropertiesService.getScriptProperties();
     const config = props.getProperties();
     const updates = {};
-    for (const key of ['COMICREAD_MOBILE_TOKEN', 'COMICREAD_WORKER_TOKEN']) {
-      if (!config[key]) updates[key] = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
-    }
+    const randomToken = () => Utilities.getUuid().replace(/-/g, '');
+    if (!config.COMICREAD_MOBILE_TOKEN) updates.COMICREAD_MOBILE_TOKEN = randomToken() + randomToken();
+    if (!config.COMICREAD_WORKER_TOKEN) updates.COMICREAD_WORKER_TOKEN = randomToken();
     if (!config.COMICREAD_FOLDER_ID) {
       updates.COMICREAD_FOLDER_ID = Drive.Files.create({
         name: 'ComicRead Colab 临时任务', mimeType: 'application/vnd.google-apps.folder',
